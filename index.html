@@ -26,9 +26,12 @@ canvas{display:block;margin:0 auto}
 .empty{color:var(--mute);padding:36px 12px}
 .out{margin-top:12px;background:var(--card);border:1px solid var(--line);border-radius:12px;padding:14px}
 .out h2{font-size:14px;margin:0 0 8px;color:var(--mute);font-weight:600}
-#mr{font-family:"Noto Sans Devanagari","Kohinoor Devanagari",system-ui,sans-serif;font-size:18px;line-height:1.75;white-space:pre-wrap;word-break:break-word}
+#mr{font-family:"Noto Sans Devanagari","Kohinoor Devanagari",system-ui,sans-serif;font-size:19px;line-height:1.8;white-space:pre-wrap;word-break:break-word}
 .err{color:#b91c1c}
 .note{color:var(--mute);font-size:13px;margin-top:8px}
+#prog{font-size:14px;margin:0 0 10px;color:var(--mute)}
+#print{display:none}
+@media print{body>main{display:none}#print{display:block;font-family:"Noto Sans Devanagari","Kohinoor Devanagari",sans-serif;font-size:14pt;line-height:1.7;color:#000;background:#fff}#print h3{font-size:10pt;color:#666;margin:18pt 0 4pt;page-break-after:avoid}#print p{white-space:pre-wrap;margin:0}}
 </style>
 </head>
 <body>
@@ -42,27 +45,40 @@ canvas{display:block;margin:0 auto}
 </div>
 <div class="view" id="view"><div class="empty">Open an English PDF to begin.</div></div>
 <div class="bar" style="margin-top:12px">
-<button class="pri" id="tr" disabled>Translate this page to Marathi</button>
+<button id="tr" disabled>Translate this page</button>
+<button class="pri" id="all" disabled>Translate whole PDF</button>
+</div>
+<div id="prog"></div>
+<div class="bar">
+<button id="mo" disabled>Marathi only</button>
+<button id="pdfb" disabled>Save Marathi as PDF</button>
 <button id="cp" disabled>Copy page text</button>
 </div>
 <div class="out" id="outbox" hidden>
 <h2>मराठी भाषांतर</h2>
 <div id="mr"></div>
-<div class="note" id="note"></div>
 </div>
-<div class="note">Free translation. For a tricky page, tap “Copy page text” and paste it into Claude for a better translation.</div>
+<div class="note">Free translation. Translated pages are saved on this phone only, so you can close the app and continue later. Keep the screen on while translating a whole PDF.</div>
 </main>
+<div id="print"></div>
 <script>
 (function(){
-var pdf=null,cur=1,scale=1.2,busy=false,again=false,run=0,key='';
+var pdf=null,cur=1,scale=1.2,busy=false,again=false,key='',allRun=false,mOnly=false,lock=null;
 var $=function(i){return document.getElementById(i)};
-var view=$('view'),mr=$('mr'),outbox=$('outbox'),trBtn=$('tr'),note=$('note');
-function store(k,v){try{if(v===undefined)return localStorage.getItem(k);localStorage.setItem(k,v)}catch(e){return null}}
+var view=$('view'),mr=$('mr'),outbox=$('outbox'),trBtn=$('tr'),allBtn=$('all'),prog=$('prog');
+function sget(k){try{return localStorage.getItem(k)}catch(e){return null}}
+function sset(k,v){try{localStorage.setItem(k,v);return true}catch(e){return false}}
+function sleep(ms){return new Promise(function(r){setTimeout(r,ms)})}
 function ui(){
-  $('pg').textContent=pdf?cur+' / '+pdf.numPages:'–';
-  $('prev').disabled=!pdf||cur<=1;$('next').disabled=!pdf||cur>=pdf.numPages;
-  $('zo').disabled=!pdf;$('zi').disabled=!pdf;trBtn.disabled=!pdf;$('cp').disabled=!pdf;
+  var on=!!pdf;
+  $('pg').textContent=on?cur+' / '+pdf.numPages:'–';
+  $('prev').disabled=!on||cur<=1;$('next').disabled=!on||cur>=pdf.numPages;
+  $('zo').disabled=!on;$('zi').disabled=!on;$('cp').disabled=!on;$('mo').disabled=!on;$('pdfb').disabled=!on;
+  trBtn.disabled=!on||allRun;allBtn.disabled=!on;
+  allBtn.textContent=allRun?'Stop':'Translate whole PDF';
 }
+function savedCount(){var c=0;for(var i=1;i<=pdf.numPages;i++)if(sget(key+':'+i)!==null)c++;return c}
+function status(){if(pdf&&!allRun)prog.textContent='Saved translations: '+savedCount()+' of '+pdf.numPages+' pages'}
 async function render(){
   if(busy){again=true;return}
   busy=true;
@@ -77,39 +93,43 @@ async function render(){
   busy=false;if(again){again=false;render()}
 }
 function showSaved(){
-  var s=key&&store(key+':'+cur);
-  note.textContent='';
-  if(s){outbox.hidden=false;mr.className='';mr.textContent=s}
+  var s=key?sget(key+':'+cur):null;
+  mr.className='';
+  if(s!==null){outbox.hidden=false;mr.textContent=s===''?'(No text on this page)':s}
+  else if(mOnly){outbox.hidden=false;mr.textContent='Not translated yet. Tap “Translate this page”.'}
   else{outbox.hidden=true;mr.textContent=''}
 }
 function go(n){
   if(!pdf||n<1||n>pdf.numPages)return;
-  run++;cur=n;ui();render();showSaved();window.scrollTo(0,0);
+  cur=n;ui();render();showSaved();window.scrollTo(0,0);
 }
 $('f').addEventListener('change',async function(e){
   var file=e.target.files[0];if(!file)return;
-  view.innerHTML='<div class="empty">Loading…</div>';
+  allRun=false;view.innerHTML='<div class="empty">Loading…</div>';
   try{
     pdf=await pdfjsLib.getDocument({data:await file.arrayBuffer()}).promise;
-    key='pm:'+file.name+':'+file.size;cur=1;ui();render();showSaved();
-  }catch(err){pdf=null;ui();view.innerHTML='<div class="empty err">That file could not be opened as a PDF.</div>'}
+    key='pm:'+file.name+':'+file.size;cur=1;ui();render();showSaved();status();
+  }catch(err){pdf=null;ui();prog.textContent='';view.innerHTML='<div class="empty err">That file could not be opened as a PDF.</div>'}
 });
 $('prev').onclick=function(){go(cur-1)};$('next').onclick=function(){go(cur+1)};
 $('zi').onclick=function(){scale=Math.min(3,scale+.2);render()};
 $('zo').onclick=function(){scale=Math.max(.5,scale-.2);render()};
+$('mo').onclick=function(){
+  mOnly=!mOnly;view.hidden=mOnly;$('mo').textContent=mOnly?'Show PDF':'Marathi only';showSaved();
+};
 
-async function pageText(){
-  var page=await pdf.getPage(cur),tc=await page.getTextContent(),s='';
+async function pageText(n){
+  var page=await pdf.getPage(n),tc=await page.getTextContent(),s='';
   tc.items.forEach(function(it){s+=it.str;s+=it.hasEOL?'\n':' '});
   return s.replace(/[ \t]+/g,' ').replace(/ ?\n ?/g,'\n').trim();
 }
 function chunks(t,max){
-  var out=[],parts=t.split(/(?<=[.!?\n])\s*/),cur='';
+  var out=[],parts=t.split(/(?<=[.!?\n])\s*/),c='';
   parts.forEach(function(p){
-    while(p.length>max){if(cur){out.push(cur);cur=''}out.push(p.slice(0,max));p=p.slice(max)}
-    if((cur+' '+p).length>max){out.push(cur);cur=p}else cur=cur?cur+' '+p:p;
+    while(p.length>max){if(c){out.push(c);c=''}out.push(p.slice(0,max));p=p.slice(max)}
+    if((c+' '+p).length>max){out.push(c);c=p}else c=c?c+' '+p:p;
   });
-  if(cur)out.push(cur);return out;
+  if(c)out.push(c);return out;
 }
 async function viaGoogle(q){
   var r=await fetch('https://translate.googleapis.com/translate_a/single?client=gtx&sl=en&tl=mr&dt=t&q='+encodeURIComponent(q));
@@ -131,28 +151,63 @@ async function translate(q){
     return out.join(' ');
   }
 }
+async function translateRetry(q){
+  for(var a=0;a<3;a++){
+    try{return await translate(q)}catch(e){if(a===2)throw e;await sleep(2000*(a+1))}
+  }
+}
+async function doPage(n,live){
+  var txt=await pageText(n);
+  if(!txt){if(!sset(key+':'+n,''))throw new Error('full');return ''}
+  var cs=chunks(txt,1200),res=[];
+  for(var i=0;i<cs.length;i++){
+    res.push(await translateRetry(cs[i]));
+    if(live&&cur===n)mr.textContent=res.join('\n');
+    await sleep(250);
+  }
+  var out=res.join('\n');
+  if(!sset(key+':'+n,out))throw new Error('full');
+  return out;
+}
 trBtn.onclick=async function(){
   if(!pdf)return;
-  var n=cur,my=++run;
-  outbox.hidden=false;mr.className='';mr.textContent='Translating…';note.textContent='';
-  trBtn.disabled=true;
-  try{
-    var txt=await pageText();
-    if(!txt){mr.className='err';mr.textContent='No selectable text on this page (it may be a scanned image).';trBtn.disabled=false;return}
-    var cs=chunks(txt,1200),res=[];
-    for(var i=0;i<cs.length;i++){
-      res.push(await translate(cs[i]));
-      if(run===my)mr.textContent=res.join('\n');
-    }
-    if(key)store(key+':'+n,res.join('\n'));
-  }catch(err){
-    if(run===my){mr.className='err';mr.textContent='Translation failed. Check your internet and try again.'}
+  var n=cur;outbox.hidden=false;mr.className='';mr.textContent='Translating…';trBtn.disabled=true;
+  try{await doPage(n,true);if(cur===n)showSaved()}
+  catch(err){if(cur===n){mr.className='err';mr.textContent=err.message==='full'?'This phone’s browser storage for the app is full.':'Translation failed. Check your internet and try again.'}}
+  ui();status();
+};
+allBtn.onclick=async function(){
+  if(!pdf)return;
+  if(allRun){allRun=false;return}
+  allRun=true;ui();
+  try{if(navigator.wakeLock)lock=await navigator.wakeLock.request('screen')}catch(e){}
+  var fail=null;
+  for(var n=1;n<=pdf.numPages&&allRun;n++){
+    if(sget(key+':'+n)!==null)continue;
+    prog.textContent='Translating page '+n+' of '+pdf.numPages+'…  ('+savedCount()+' saved)';
+    try{await doPage(n,false);if(cur===n)showSaved()}
+    catch(err){fail=err.message==='full'?'Storage is full. Free some space, then continue.':'Paused at page '+n+': translation service did not answer. Tap “Translate whole PDF” to continue.';break}
   }
-  trBtn.disabled=!pdf;
+  var done=allRun&&!fail;allRun=false;
+  try{if(lock){lock.release();lock=null}}catch(e){}
+  ui();
+  if(fail)prog.textContent=fail;
+  else if(done)prog.textContent='Done. All '+pdf.numPages+' pages translated.';
+  else status();
+};
+$('pdfb').onclick=function(){
+  if(!pdf)return;
+  var box=$('print');box.textContent='';var any=false;
+  for(var i=1;i<=pdf.numPages;i++){
+    var s=sget(key+':'+i);
+    if(s){any=true;var h=document.createElement('h3');h.textContent='Page '+i;var p=document.createElement('p');p.textContent=s;box.appendChild(h);box.appendChild(p)}
+  }
+  if(!any){prog.textContent='Nothing translated yet.';return}
+  window.print();
 };
 $('cp').onclick=async function(){
   var b=$('cp');
-  try{await navigator.clipboard.writeText(await pageText());b.textContent='Copied ✓'}
+  try{await navigator.clipboard.writeText(await pageText(cur));b.textContent='Copied ✓'}
   catch(e){b.textContent='Could not copy'}
   setTimeout(function(){b.textContent='Copy page text'},1800);
 };
