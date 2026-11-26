@@ -1,0 +1,163 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="PDF मराठी">
+<title>PDF → मराठी</title>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js"></script>
+<style>
+:root{--bg:#f6f5f2;--card:#fff;--ink:#1c1b19;--mute:#6b6862;--line:#dedbd4;--acc:#c2410c;--accink:#fff}
+@media (prefers-color-scheme:dark){:root{--bg:#171614;--card:#222120;--ink:#f1efea;--mute:#9b978f;--line:#363431;--acc:#fb923c;--accink:#1c1b19}}
+*{box-sizing:border-box}
+body{margin:0;padding:env(safe-area-inset-top) 0 env(safe-area-inset-bottom);background:var(--bg);color:var(--ink);font:16px/1.5 system-ui,-apple-system,sans-serif}
+main{max-width:760px;margin:0 auto;padding:14px}
+h1{font-size:20px;margin:4px 0 12px}
+.bar{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:10px}
+button,.btn{font:inherit;border:1px solid var(--line);background:var(--card);color:var(--ink);padding:9px 14px;border-radius:10px}
+.pri{background:var(--acc)!important;color:var(--accink)!important;border-color:var(--acc)!important;font-weight:600}
+button:disabled{opacity:.45}
+input[type=file]{display:none}
+.pg{color:var(--mute);font-size:14px;min-width:80px;text-align:center}
+.view{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:8px;overflow-x:auto;text-align:center;min-height:120px}
+canvas{display:block;margin:0 auto}
+.empty{color:var(--mute);padding:36px 12px}
+.out{margin-top:12px;background:var(--card);border:1px solid var(--line);border-radius:12px;padding:14px}
+.out h2{font-size:14px;margin:0 0 8px;color:var(--mute);font-weight:600}
+#mr{font-family:"Noto Sans Devanagari","Kohinoor Devanagari",system-ui,sans-serif;font-size:18px;line-height:1.75;white-space:pre-wrap;word-break:break-word}
+.err{color:#b91c1c}
+.note{color:var(--mute);font-size:13px;margin-top:8px}
+</style>
+</head>
+<body>
+<main>
+<h1>PDF → मराठी</h1>
+<div class="bar">
+<label class="btn pri" for="f">Open PDF</label>
+<input id="f" type="file" accept="application/pdf">
+<button id="prev" disabled>‹</button><span class="pg" id="pg">–</span><button id="next" disabled>›</button>
+<button id="zo" disabled>−</button><button id="zi" disabled>+</button>
+</div>
+<div class="view" id="view"><div class="empty">Open an English PDF to begin.</div></div>
+<div class="bar" style="margin-top:12px">
+<button class="pri" id="tr" disabled>Translate this page to Marathi</button>
+<button id="cp" disabled>Copy page text</button>
+</div>
+<div class="out" id="outbox" hidden>
+<h2>मराठी भाषांतर</h2>
+<div id="mr"></div>
+<div class="note" id="note"></div>
+</div>
+<div class="note">Free translation. For a tricky page, tap “Copy page text” and paste it into Claude for a better translation.</div>
+</main>
+<script>
+(function(){
+var pdf=null,cur=1,scale=1.2,busy=false,again=false,run=0,key='';
+var $=function(i){return document.getElementById(i)};
+var view=$('view'),mr=$('mr'),outbox=$('outbox'),trBtn=$('tr'),note=$('note');
+function store(k,v){try{if(v===undefined)return localStorage.getItem(k);localStorage.setItem(k,v)}catch(e){return null}}
+function ui(){
+  $('pg').textContent=pdf?cur+' / '+pdf.numPages:'–';
+  $('prev').disabled=!pdf||cur<=1;$('next').disabled=!pdf||cur>=pdf.numPages;
+  $('zo').disabled=!pdf;$('zi').disabled=!pdf;trBtn.disabled=!pdf;$('cp').disabled=!pdf;
+}
+async function render(){
+  if(busy){again=true;return}
+  busy=true;
+  try{
+    var page=await pdf.getPage(cur),d=window.devicePixelRatio||1;
+    var vp=page.getViewport({scale:scale*d});
+    var c=document.createElement('canvas');
+    c.width=vp.width;c.height=vp.height;c.style.width=(vp.width/d)+'px';
+    await page.render({canvasContext:c.getContext('2d'),viewport:vp}).promise;
+    view.textContent='';view.appendChild(c);
+  }catch(e){view.innerHTML='<div class="empty err">Could not display this page.</div>'}
+  busy=false;if(again){again=false;render()}
+}
+function showSaved(){
+  var s=key&&store(key+':'+cur);
+  note.textContent='';
+  if(s){outbox.hidden=false;mr.className='';mr.textContent=s}
+  else{outbox.hidden=true;mr.textContent=''}
+}
+function go(n){
+  if(!pdf||n<1||n>pdf.numPages)return;
+  run++;cur=n;ui();render();showSaved();window.scrollTo(0,0);
+}
+$('f').addEventListener('change',async function(e){
+  var file=e.target.files[0];if(!file)return;
+  view.innerHTML='<div class="empty">Loading…</div>';
+  try{
+    pdf=await pdfjsLib.getDocument({data:await file.arrayBuffer()}).promise;
+    key='pm:'+file.name+':'+file.size;cur=1;ui();render();showSaved();
+  }catch(err){pdf=null;ui();view.innerHTML='<div class="empty err">That file could not be opened as a PDF.</div>'}
+});
+$('prev').onclick=function(){go(cur-1)};$('next').onclick=function(){go(cur+1)};
+$('zi').onclick=function(){scale=Math.min(3,scale+.2);render()};
+$('zo').onclick=function(){scale=Math.max(.5,scale-.2);render()};
+
+async function pageText(){
+  var page=await pdf.getPage(cur),tc=await page.getTextContent(),s='';
+  tc.items.forEach(function(it){s+=it.str;s+=it.hasEOL?'\n':' '});
+  return s.replace(/[ \t]+/g,' ').replace(/ ?\n ?/g,'\n').trim();
+}
+function chunks(t,max){
+  var out=[],parts=t.split(/(?<=[.!?\n])\s*/),cur='';
+  parts.forEach(function(p){
+    while(p.length>max){if(cur){out.push(cur);cur=''}out.push(p.slice(0,max));p=p.slice(max)}
+    if((cur+' '+p).length>max){out.push(cur);cur=p}else cur=cur?cur+' '+p:p;
+  });
+  if(cur)out.push(cur);return out;
+}
+async function viaGoogle(q){
+  var r=await fetch('https://translate.googleapis.com/translate_a/single?client=gtx&sl=en&tl=mr&dt=t&q='+encodeURIComponent(q));
+  if(!r.ok)throw new Error('g');
+  var d=await r.json();return d[0].map(function(x){return x[0]}).join('');
+}
+async function viaMyMemory(q){
+  var r=await fetch('https://api.mymemory.translated.net/get?langpair=en|mr&q='+encodeURIComponent(q));
+  if(!r.ok)throw new Error('m');
+  var d=await r.json();
+  if(!d.responseData||d.responseStatus!=200)throw new Error('m');
+  return d.responseData.translatedText;
+}
+async function translate(q){
+  try{return await viaGoogle(q)}
+  catch(e){
+    var out=[],cs=chunks(q,450);
+    for(var i=0;i<cs.length;i++)out.push(await viaMyMemory(cs[i]));
+    return out.join(' ');
+  }
+}
+trBtn.onclick=async function(){
+  if(!pdf)return;
+  var n=cur,my=++run;
+  outbox.hidden=false;mr.className='';mr.textContent='Translating…';note.textContent='';
+  trBtn.disabled=true;
+  try{
+    var txt=await pageText();
+    if(!txt){mr.className='err';mr.textContent='No selectable text on this page (it may be a scanned image).';trBtn.disabled=false;return}
+    var cs=chunks(txt,1200),res=[];
+    for(var i=0;i<cs.length;i++){
+      res.push(await translate(cs[i]));
+      if(run===my)mr.textContent=res.join('\n');
+    }
+    if(key)store(key+':'+n,res.join('\n'));
+  }catch(err){
+    if(run===my){mr.className='err';mr.textContent='Translation failed. Check your internet and try again.'}
+  }
+  trBtn.disabled=!pdf;
+};
+$('cp').onclick=async function(){
+  var b=$('cp');
+  try{await navigator.clipboard.writeText(await pageText());b.textContent='Copied ✓'}
+  catch(e){b.textContent='Could not copy'}
+  setTimeout(function(){b.textContent='Copy page text'},1800);
+};
+ui();
+})();
+</script>
+</body>
+</html>
